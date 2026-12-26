@@ -67,7 +67,9 @@ cargo build --release -p ziggurat-desktop     # target/release/ziggurat-desktop(
 ```
 
 The app boots the same daemon as `hcc-daemon` (same charter check, same stele, same flags `--charter`, `--db`, `--rmk` and `--workspace`).
-If a standalone `hcc-daemon` already holds 127.0.0.1:7749, the app logs that and the cockpit talks to it.
+If a standalone `hcc-daemon` already holds 127.0.0.1:7749, the app logs that. The shell hands the cockpit its own
+process id, and `/v1/ziggurat/health` reports the answering daemon's `process_id` and `process_exe`; when they
+differ the cockpit shows FOREIGN DAEMON in red and keeps dispatch and jobs blocked.
 Windows needs the WebView2 runtime (built into Windows 10 and 11) and the MSVC build tools; Linux needs
 WebKitGTK 4.1 development packages. The cockpit reads only the daemon's replies: an unsealed charter shows a red
 UNSEALED badge with its `seal_error` and dispatch stays disabled, and a missing daemon shows DAEMON UNREACHABLE.
@@ -92,18 +94,23 @@ shown only for comparison; the two never match. Re-running `seal-charter` on the
 file must produce a byte-identical `baked.rs`; if it does not, the file has a CRLF or BOM
 fault, not a crypto fault.
 
+`seal-charter` also writes `crates/hcc-seal/src/baked_release.rs`: the release named on the charter's
+first line and its path. The daemon, the stele, `xtask modelfile`, the desktop title and the cockpit all
+take the version from there, so nothing else carries a hand-kept copy of it.
+
 ### Charter bump (M07 `genesis.charter.version`)
 
-Editing the charter means a new version, a new file and a new seal. The existing vault comes along:
+Editing the charter means a new version, a new file and a new seal. The existing vault comes along.
+The full operator ceremony, with backup, rehearsal and restore, is [SPEC/RELEASE.md](SPEC/RELEASE.md):
 
 ```bash
-# after hygiene / sign-charter / seal-charter on charters/ZIGGURAT_v1.0.1.txt
-cargo run -p hcc-xtask -- charter-version charters/ZIGGURAT_v1.0.1.txt --to-version 1.0.1 --vault eduba_vault.db
-cargo run -p hcc-daemon -- --charter charters/ZIGGURAT_v1.0.1.txt --db eduba_vault.db
+# after hygiene / sign-charter / seal-charter on charters/ZIGGURAT_v1.0.1.txt and the Cargo version bump
+cargo run -p hcc-xtask -- charter-version charters/ZIGGURAT_v1.0.1.txt --vault eduba_vault.db
+cargo run -p hcc-daemon -- --db eduba_vault.db    # boots the baked charter by default
 ```
 
 `charter-version` refuses unless the new charter verifies against the baked royal seal, was signed by
-the genesis operator key, and raises the version. It appends one signed `genesis.charter.version` row;
+the genesis operator key, and raises the version; the version is the one on the charter's first line. It appends one signed `genesis.charter.version` row;
 from then on only the new charter boots that vault, and BATON replays older traces under the charter
 they were recorded with.
 
@@ -214,9 +221,9 @@ succeeds is recorded as one BATON trace and one `HCC-VANGUARD-v1` stele row and 
 job's `result`; a TYPED job is HTTP 501 and nothing is recorded. Payloads per job: INDEX.md §11. In PowerShell
 use `curl.exe` and put the JSON in a file (`-d "@job.json"`).
 
-### The `ziggurat:1.0.0` model (optional)
+### The `ziggurat:<release>` model (optional)
 
-`models/ziggurat-1.0.0.Modelfile` names a base model you already have and sets SYSTEM to the
+`models/ziggurat-<release>.Modelfile` (today `models/ziggurat-1.0.0.Modelfile`) names a base model you already have and sets SYSTEM to the
 sealed charter, byte for byte. xtask writes it only after the charter verifies against the baked
 royal seal, and a test fails if the committed copy drifts. To build the model once the base is pulled:
 
@@ -226,6 +233,6 @@ ollama create ziggurat:1.0.0 -f models/ziggurat-1.0.0.Modelfile
 ```
 
 The daemon still sends the charter as the system message on every dispatch, so any installed
-model works in the Model field; `ziggurat:1.0.0` just carries the charter when run directly.
+model works in the Model field; `ziggurat:<release>` just carries the charter when run directly.
 The committed file names `cogito:latest`; regenerating with another `--from` changes only the
 `FROM` and header lines.

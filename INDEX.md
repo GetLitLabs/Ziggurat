@@ -288,8 +288,9 @@ when the genesis row carries the booting royal seal's operator key with a royal 
 (`SteleError::OperatorMismatch` otherwise: a vault sealed by another operator never boots). BATON
 replay (`replay_lineage`) lets each trace match one lineage charter, never an older one than the trace
 before it. Operator step after re-sealing: `cargo run -p hcc-xtask -- charter-version
-charters/ZIGGURAT_v1.0.1.txt --to-version 1.0.1 --vault <eduba_vault.db>`, then boot the daemon with
-`--charter charters/ZIGGURAT_v1.0.1.txt`. `chare.provenance.tag` (67/30/3) stays RESERVED (SPEC/DEVIATIONS D3).
+charters/ZIGGURAT_v1.0.1.txt --vault <eduba_vault.db>` (the version is read from the charter's first line), then
+boot the daemon, which defaults to the charter it was sealed for. A vault keeps the release its genesis was
+written under. Full ceremony: `SPEC/RELEASE.md`. `chare.provenance.tag` (67/30/3) stays RESERVED (SPEC/DEVIATIONS D3).
 
 **`hcc_baton_trace_ledger`**  
 `trace_id`, `prev_digest`, `module_namespace`, `sequence_number`, `terrace_level` CHECK 1–5, `input_state_hash`, `output_state_hash`, `baton_envelope_sig` UNIQUE, `recorded_at_utc`
@@ -377,7 +378,7 @@ on 127.0.0.1:11434 without the lock) or `daemon` (needs the daemon itself).
 | `seed.manifest.init` | **LIVE** | ledger | `{blueprint}` → validated blueprint, every file `seed.scaffold.emit` would write with its BLAKE3, `crate_dir_taken`; writes nothing |
 | `ziggurat.daemon.boot` | **LIVE** | ledger | `{}` → `Stele::ensure_genesis` (royal seal re-verified, genesis `PRESENT`/`CREATED` or refused on mismatch) + full chain recompute |
 | `genesis.charter.version` | **LIVE** | ledger | `{}` → charter lineage, oldest first, and whether its tip is the running charter (read-only; a new version is the xtask ceremony) |
-| `genie.prompt.seal` | **LIVE** | ledger | `{}` → royal seal re-verified over the running charter; `models/ziggurat-1.0.0.Modelfile` present and byte-equal to `xtask modelfile` output for its `FROM` base |
+| `genie.prompt.seal` | **LIVE** | ledger | `{}` → royal seal re-verified over the running charter; `models/ziggurat-<release>.Modelfile` (release from the charter's first line) present and byte-equal to `xtask modelfile` output for its `FROM` base |
 | `genie.dispatch.local` | **LIVE** | daemon | `{model, operator_prompt}` → sealed charter as system message to the local runner; `model_output` (its one trace is the job receipt) |
 | `baton.trace.record` | **LIVE** | daemon | `{input, output}` → one BATON trace over exactly those bytes + `HCC-BATON-RECORD-v1 source=operator` row; that trace is the receipt (409 on an exact repeat) |
 | `baton.state.replay` | **LIVE** | daemon | `{}` → every envelope recomputed against the charter lineage (same check as boot) |
