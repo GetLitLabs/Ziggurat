@@ -32,12 +32,15 @@ use hcc_types::{BsmcNamespace, TerraceLevel};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 
-pub const ZIGGURAT_VERSION: &str = "1.0.0";
+/// The release this build serves: the version on the first line of the charter it was sealed
+/// for (`crates/hcc-seal/src/baked_release.rs`, written by `xtask seal-charter`).
+pub const ZIGGURAT_VERSION: &str = hcc_seal::BAKED_CHARTER_VERSION;
 /// Accordion.be bind address. Loopback literal: no DNS.
 pub const ACCORDION_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7749));
 /// Local model runner (weather). Loopback literal: no DNS.
 pub const RUNNER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 11434));
-pub const DEFAULT_CHARTER_PATH: &str = "charters/ZIGGURAT_v1.0.0.txt";
+/// The charter this build was sealed for. Any other charter boots UNSEALED.
+pub const DEFAULT_CHARTER_PATH: &str = hcc_seal::BAKED_CHARTER_PATH;
 pub const DEFAULT_DB_PATH: &str = "eduba_vault.db";
 /// Operator Krypt RMK (32 raw bytes, never in git). Absent: `krypt.stratum.init` is refused.
 pub const DEFAULT_RMK_PATH: &str = "keys/krypt.rmk";
@@ -359,6 +362,11 @@ pub struct DaemonHealth {
     pub jobs_refused: u64,
     pub last_job_error: Option<String>,
     pub loopback_peer: String,
+    /// OS process id of the daemon answering. Lets the operator (and the desktop shell) see
+    /// which process owns 127.0.0.1:7749, so a stale standalone daemon cannot pass as this one.
+    pub process_id: u32,
+    /// Executable path of that process, when the OS reports it.
+    pub process_exe: Option<String>,
 }
 
 /// Both chain heads, read from one vault snapshot.
@@ -451,6 +459,10 @@ pub(crate) async fn health_report(
             .ok()
             .and_then(|last| last.clone()),
         loopback_peer: peer.to_string(),
+        process_id: std::process::id(),
+        process_exe: std::env::current_exe()
+            .ok()
+            .map(|exe| exe.display().to_string()),
     }
 }
 
@@ -906,6 +918,12 @@ pub async fn boot_and_serve_with(
 ) -> Result<(), DaemonError> {
     let (charter_path, db_path) = (&config.charter_path, &config.db_path);
     let charter = CharterStatus::boot(charter_path, hcc_seal::BAKED_SEAL.as_ref());
+    log(&format!(
+        "release v{ZIGGURAT_VERSION} pid {} exe {}",
+        std::process::id(),
+        std::env::current_exe()
+            .map_or_else(|e| format!("unknown ({e})"), |p| p.display().to_string())
+    ));
     log(&format!(
         "charter {}: {}",
         charter_path.display(),

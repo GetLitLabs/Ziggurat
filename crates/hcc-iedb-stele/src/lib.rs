@@ -19,7 +19,9 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 pub const GENESIS_PREV_DIGEST: Digest = [0u8; 32];
 pub const GENESIS_NAMESPACE: &str = "ziggurat.daemon.boot";
-pub const VERSION_TAG: &str = "1.0.0";
+/// The release this build runs: the version on the first line of its baked charter. New rows
+/// (and a new vault's genesis) carry it; rows written under earlier releases keep theirs.
+pub const VERSION_TAG: &str = hcc_seal::BAKED_CHARTER_VERSION;
 /// M07 `genesis.charter.version`: rows in this namespace move the vault to a new sealed charter.
 /// Only [`Stele::record_charter_version`] may write it.
 pub const CHARTER_VERSION_NAMESPACE: &str = "genesis.charter.version";
@@ -65,10 +67,21 @@ pub fn stele_digest(prev_digest: &Digest, payload: &[u8]) -> Digest {
     *hasher.finalize().as_bytes()
 }
 
-/// Canonical genesis payload: the constitution the ledger was opened under.
+/// Canonical genesis payload this build writes for a new vault: the constitution the ledger was
+/// opened under, tagged with this build's release ([`VERSION_TAG`]).
 pub fn genesis_payload(charter_byte_len: usize, charter_digest: &Digest) -> Vec<u8> {
+    genesis_payload_for(VERSION_TAG, charter_byte_len, charter_digest)
+}
+
+/// Canonical genesis payload for a vault opened under release `version`. A vault keeps the
+/// release its genesis was written under; later builds check it against this, not their own.
+pub fn genesis_payload_for(
+    version: &str,
+    charter_byte_len: usize,
+    charter_digest: &Digest,
+) -> Vec<u8> {
     format!(
-        "HCC-GENESIS-v1\nziggurat_version={VERSION_TAG}\ncharter_byte_len={charter_byte_len}\ncharter_blake3_hex={}\n",
+        "HCC-GENESIS-v1\nziggurat_version={version}\ncharter_byte_len={charter_byte_len}\ncharter_blake3_hex={}\n",
         digest_hex(charter_digest)
     )
     .into_bytes()
@@ -394,7 +407,17 @@ impl Stele {
                 Err(SteleError::OperatorMismatch)
             };
         }
-        let payload = genesis_payload(charter.byte_len(), charter.digest());
+        self.write_genesis(VERSION_TAG, charter, royal)
+    }
+
+    /// Row 1 for a new vault opened under release `version`.
+    fn write_genesis(
+        &mut self,
+        version: &str,
+        charter: &SystemCharter<RoyalSealed>,
+        royal: &RoyalSeal,
+    ) -> Result<Genesis, SteleError> {
+        let payload = genesis_payload_for(version, charter.byte_len(), charter.digest());
         let row = self.append(
             GENESIS_NAMESPACE,
             &payload,
@@ -402,6 +425,17 @@ impl Stele {
             Some(&royal.signature),
         )?;
         Ok(Genesis::Created(row))
+    }
+
+    /// A vault whose genesis was written by an earlier (or later) release, for lineage tests.
+    #[cfg(test)]
+    fn genesis_at(
+        &mut self,
+        version: &str,
+        charter: &SystemCharter<RoyalSealed>,
+        royal: &RoyalSeal,
+    ) -> Result<Genesis, SteleError> {
+        self.write_genesis(version, charter, royal)
     }
 
     /// True when row 1 is a well-formed genesis that embeds this charter's length and digest.
@@ -413,9 +447,14 @@ impl Stele {
         Ok(match self.first()? {
             None => false,
             Some(row) => {
+                let version = payload_fields(&row.payload, "HCC-GENESIS-v1")
+                    .and_then(|fields| field(&fields, "ziggurat_version"));
                 row.prev_digest == GENESIS_PREV_DIGEST
                     && row.module_namespace == GENESIS_NAMESPACE
-                    && row.payload == genesis_payload(charter_byte_len, charter_digest)
+                    && version.is_some_and(|version| {
+                        row.payload
+                            == genesis_payload_for(&version, charter_byte_len, charter_digest)
+                    })
                     && row.blake3_digest == stele_digest(&row.prev_digest, &row.payload)
             }
         })
@@ -450,7 +489,9 @@ impl Stele {
                 .ok_or(bad("genesis digest"))?,
             stele_id: genesis.stele_id,
         };
-        if genesis.payload != genesis_payload(tip.byte_len, &tip.digest) {
+        if !hcc_seal::is_release_version(&tip.version)
+            || genesis.payload != genesis_payload_for(&tip.version, tip.byte_len, &tip.digest)
+        {
             return Err(bad("genesis payload is not canonical"));
         }
         let operator = genesis.ed25519_pubkey;
@@ -518,6 +559,15 @@ impl Stele {
         let tip = lineage.last().ok_or(SteleError::GenesisMismatch)?;
         if tip.matches(charter.byte_len(), charter.digest()) {
             return Err(SteleError::AlreadyCurrent);
+        }
+        if charter
+            .version()
+            .is_some_and(|declared| declared != to_version)
+        {
+            return Err(SteleError::BadCharterVersion {
+                stele_id: tip.stele_id,
+                why: "to_version differs from the version on the charter's first line",
+            });
         }
         let genesis = self.first()?.ok_or(SteleError::GenesisMismatch)?;
         if royal.operator_pubkey != genesis.ed25519_pubkey {

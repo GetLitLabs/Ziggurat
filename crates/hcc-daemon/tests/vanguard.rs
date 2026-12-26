@@ -225,7 +225,10 @@ async fn refusals_record_nothing() -> TestResult {
         (
             handoff("chare.provenance.tag", 1, json!({})),
             StatusCode::NOT_IMPLEMENTED,
-            "chare.provenance.tag is TYPED: unimplemented in v1.0.0".into(),
+            format!(
+                "chare.provenance.tag is TYPED: unimplemented in v{}",
+                hcc_iedb_stele::VERSION_TAG
+            ),
         ),
         (
             handoff("scribe.stele.append", 9, json!({ "text": "x" })),

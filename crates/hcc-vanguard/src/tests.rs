@@ -477,7 +477,7 @@ fn stele_verify_recomputes_chain_and_seal() -> TestResult {
     assert_eq!(out["head_stele_id"], 2);
     let head = vault.stele.last()?.ok_or("no head")?;
     assert_eq!(out["head_blake3_hex"], digest_hex(&head.blake3_digest));
-    assert_eq!(out["charter_version"], "1.0.0");
+    assert_eq!(out["charter_version"], hcc_iedb_stele::VERSION_TAG);
     Ok(())
 }
 
@@ -863,7 +863,7 @@ fn charter_version_lists_the_lineage_read_only() -> TestResult {
     let out = outcome?;
     let epochs = out["epochs"].as_array().ok_or("no epochs")?;
     assert_eq!(epochs.len(), 1);
-    assert_eq!(epochs[0]["version"], "1.0.0");
+    assert_eq!(epochs[0]["version"], hcc_iedb_stele::VERSION_TAG);
     assert_eq!(epochs[0]["stele_id"], 1);
     assert_eq!(
         epochs[0]["charter_blake3_hex"],
@@ -878,7 +878,7 @@ fn charter_version_lists_the_lineage_read_only() -> TestResult {
 fn prompt_seal(
     root: Option<&Path>,
 ) -> Result<Result<Value, VanguardError>, Box<dyn std::error::Error>> {
-    let bytes = std::fs::read(repo_root().join("charters/ZIGGURAT_v1.0.0.txt"))?;
+    let bytes = std::fs::read(repo_root().join(hcc_seal::BAKED_CHARTER_PATH))?;
     let key = SigningKey::from_bytes(blake3::hash(b"vanguard in-test key").as_bytes());
     let digest = charter_digest(&bytes);
     let royal = RoyalSeal {
@@ -913,10 +913,13 @@ fn prompt_seal(
 fn prompt_seal_checks_the_committed_modelfile() -> TestResult {
     let out = prompt_seal(Some(repo_root()))??;
     assert_eq!(out["royal_seal"], "VERIFIED");
-    assert_eq!(out["charter_byte_len"], 4660);
+    let baked = hcc_seal::BAKED_SEAL.ok_or("no baked seal")?;
+    assert_eq!(out["charter_byte_len"], baked.byte_len);
+    assert_eq!(out["charter_blake3_hex"], digest_hex(&baked.blake3));
+    assert_eq!(out["model"], hcc_xtask::modelfile::baked_model_name());
     assert_eq!(
-        out["charter_blake3_hex"],
-        "cd380eae2bf4ef632316f7720d0aad77b2b916f86232c394ca2b6192004e3b96"
+        out["modelfile"]["path"],
+        hcc_xtask::modelfile::baked_modelfile_path()
     );
     assert_eq!(out["modelfile"]["present"], true);
     assert_eq!(out["modelfile"]["from"], "cogito:latest");
@@ -926,10 +929,10 @@ fn prompt_seal_checks_the_committed_modelfile() -> TestResult {
     let root = scratch_workspace("promptseal")?;
     std::fs::create_dir_all(root.join("models"))?;
     let committed =
-        std::fs::read_to_string(repo_root().join(hcc_xtask::modelfile::MODELFILE_PATH))?;
+        std::fs::read_to_string(repo_root().join(hcc_xtask::modelfile::baked_modelfile_path()))?;
     assert_eq!(prompt_seal(Some(&root))??["modelfile"]["present"], false);
     std::fs::write(
-        root.join(hcc_xtask::modelfile::MODELFILE_PATH),
+        root.join(hcc_xtask::modelfile::baked_modelfile_path()),
         committed.replacen("SYSTEM", "PARAMETER temperature 0\nSYSTEM", 1),
     )?;
     let out = prompt_seal(Some(&root))??;

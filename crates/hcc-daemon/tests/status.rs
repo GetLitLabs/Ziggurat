@@ -85,14 +85,16 @@ async fn sealed_charter_reports_computed_digest() -> TestResult {
         "seal_error must be omitted when sealed"
     );
     assert_eq!(body["loopback_peer"], "127.0.0.1:40000");
-    assert_eq!(body["ziggurat_version"], "1.0.0");
+    assert_eq!(body["ziggurat_version"], hcc_seal::BAKED_CHARTER_VERSION);
     assert_eq!(body["runner_up"], false);
     Ok(())
 }
 
 #[tokio::test]
 async fn real_charter_matches_baked_seal() -> TestResult {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../charters/ZIGGURAT_v1.0.0.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(hcc_daemon::DEFAULT_CHARTER_PATH);
     let bytes = std::fs::read(&path)?;
     let charter = CharterStatus::boot(&path, BAKED_SEAL.as_ref());
     let (code, body) = get(charter, dead_port().await?, loopback_peer(), "M09-RamGenie").await?;
@@ -310,9 +312,16 @@ async fn vault_from_another_charter_reports_no_genesis() -> TestResult {
     Ok(())
 }
 
+fn next_patch(version: &str) -> Option<String> {
+    let (head, patch) = version.rsplit_once('.')?;
+    Some(format!("{head}.{}", patch.parse::<u32>().ok()? + 1))
+}
+
 #[tokio::test]
 async fn bumped_charter_keeps_the_vault_and_retires_the_old_one() -> TestResult {
     let db = scratch_db("bump")?;
+    // The genesis carries this build's release; the bump goes one patch above it.
+    let next = next_patch(hcc_iedb_stele::VERSION_TAG).ok_or("release is not MAJOR.MINOR.PATCH")?;
     let v100 = sealed_constants(b"first charter\n");
     let v101 = sealed_constants(SAMPLE);
     let first = CharterStatus::from_bytes(b"first charter\n".to_vec(), Some(&v100));
@@ -323,7 +332,7 @@ async fn bumped_charter_keeps_the_vault_and_retires_the_old_one() -> TestResult 
             .verify(Some(&v101))
             .map_err(|r| r.error.to_string())?;
         let royal = v101.royal.ok_or("no royal seal")?;
-        stele.record_charter_version(&charter, &royal, "1.0.1")?;
+        stele.record_charter_version(&charter, &royal, &next)?;
     }
     let bumped = CharterStatus::from_bytes(SAMPLE.to_vec(), Some(&v101));
     let stele = SteleBoot::boot(&db, &bumped, v101.royal.as_ref());
@@ -332,7 +341,7 @@ async fn bumped_charter_keeps_the_vault_and_retires_the_old_one() -> TestResult 
     assert!(
         stele
             .note
-            .contains("charter v1.0.1 (2 version(s) in lineage)"),
+            .contains(&format!("charter v{next} (2 version(s) in lineage)")),
         "{}",
         stele.note
     );
