@@ -6,8 +6,9 @@
 //! freeze-vendor [--undo]          (vendor/ + local .cargo/config.toml, so cargo runs offline)
 //! gates         [--only 2,6,10]   (M11 audit, INDEX §14; exits non-zero unless every selected gate passes)
 //! seed          <blueprint.json>   (emit crates/<name>, add workspace member, cargo check; rolls back on failure)
-//! charter-version <charter> --to-version X.Y.Z --vault <eduba_vault.db>  (M07: move a vault to a newly sealed charter)
-//! modelfile     --from <base>      (models/ziggurat-1.0.0.Modelfile from the sealed charter)
+//! charter-version <charter> --vault <eduba_vault.db> [--to-version X.Y.Z]  (M07: move a vault to the newly sealed charter;
+//!               the version defaults to, and must equal, the one on the charter's first line)
+//! modelfile     --from <base>      (models/ziggurat-<release>.Modelfile from this build's sealed charter)
 //! krypt-rmk     [path]             (M03 stratum I: 32 random bytes, default keys/krypt.rmk; never overwrites)
 #![forbid(unsafe_code)]
 
@@ -15,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use hcc_xtask::{
-    hygiene, keygen, read_hex_file, seal, sign_charter, write_new_file, XtaskError, BAKED_RS,
+    hygiene, keygen, read_hex_file, seal, sign_charter, write_new_file, XtaskError,
+    BAKED_RELEASE_RS, BAKED_RS,
 };
 
 fn main() -> ExitCode {
@@ -84,9 +86,12 @@ fn run(args: &[String]) -> Result<(), XtaskError> {
                 _ => return Err(XtaskError::Usage("--pubkey and --sig go together".into())),
             };
             let report = seal(&charter, royal)?;
-            let target = workspace_root().join(BAKED_RS);
-            std::fs::write(&target, report.baked_rs.as_bytes())?;
+            hcc_xtask::check_charter_file_name(Path::new(path), &report.version)?;
+            let root = workspace_root();
+            std::fs::write(root.join(BAKED_RS), report.baked_rs.as_bytes())?;
+            std::fs::write(root.join(BAKED_RELEASE_RS), report.baked_release_rs.as_bytes())?;
             println!("charter              {path}");
+            println!("release              v{}  (from the charter's first line; boots {})", report.version, report.charter_path);
             println!("charter_byte_len     {}", report.byte_len);
             println!("charter_blake3_hex   {}  (BLAKE3(b\"HCC-STELLE-v2\\x00\" || bytes))", report.digest_hex);
             println!("raw_b3sum_hex        {}  (plain b3sum; NOT the seal)", report.raw_b3sum_hex);
@@ -95,6 +100,7 @@ fn run(args: &[String]) -> Result<(), XtaskError> {
                 if report.royal { "Ed25519 signature verified and baked" } else { "absent (charter stays Unsealed)" }
             );
             println!("wrote                {BAKED_RS}");
+            println!("wrote                {BAKED_RELEASE_RS}");
             Ok(())
         }
         Some("hygiene") => {
@@ -162,11 +168,20 @@ fn run(args: &[String]) -> Result<(), XtaskError> {
         }
         Some("charter-version") => {
             let charter_path = positional(args)?;
-            let to_version = flag(args, "--to-version")?
-                .ok_or_else(|| XtaskError::Usage("charter-version needs --to-version X.Y.Z".into()))?;
             let vault = flag(args, "--vault")?
                 .ok_or_else(|| XtaskError::Usage("charter-version needs --vault <eduba_vault.db>".into()))?;
             let bytes = std::fs::read(charter_path)?;
+            let declared = hcc_xtask::charter_release(&bytes)?;
+            hcc_xtask::check_charter_file_name(Path::new(charter_path), &declared)?;
+            let to_version = match flag(args, "--to-version")? {
+                None => declared.as_str(),
+                Some(v) if v == declared => v,
+                Some(v) => {
+                    return Err(XtaskError::Usage(format!(
+                        "--to-version {v} differs from v{declared} on the charter's first line"
+                    )))
+                }
+            };
             let baked = hcc_seal::BAKED_SEAL;
             let royal = baked
                 .and_then(|b| b.royal)
@@ -207,19 +222,21 @@ fn run(args: &[String]) -> Result<(), XtaskError> {
             Ok(())
         }
         Some("modelfile") => {
-            use hcc_xtask::modelfile::{render, MODELFILE_PATH, MODEL_NAME};
+            use hcc_xtask::modelfile::{baked_model_name, baked_modelfile_path, render};
             let base = flag(args, "--from")?
                 .ok_or_else(|| XtaskError::Usage("modelfile --from <installed base model>".into()))?;
             let root = workspace_root();
-            let charter = std::fs::read(root.join("charters").join("ZIGGURAT_v1.0.0.txt"))?;
+            let charter = std::fs::read(root.join(hcc_seal::BAKED_CHARTER_PATH))?;
             let text = render(&charter, hcc_seal::BAKED_SEAL.as_ref(), base)?;
-            let target = root.join(MODELFILE_PATH);
+            let (path, name) = (baked_modelfile_path(), baked_model_name());
+            let target = root.join(&path);
             if let Some(dir) = target.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             std::fs::write(&target, text.as_bytes())?;
-            println!("wrote                {MODELFILE_PATH}  ({} bytes, FROM {base})", text.len());
-            println!("next                 ollama create {MODEL_NAME} -f {MODELFILE_PATH}");
+            println!("charter              {}", hcc_seal::BAKED_CHARTER_PATH);
+            println!("wrote                {path}  ({} bytes, FROM {base})", text.len());
+            println!("next                 ollama create {name} -f {path}");
             Ok(())
         }
         Some("polymorph") => {
@@ -274,7 +291,7 @@ fn run(args: &[String]) -> Result<(), XtaskError> {
             Ok(())
         }
         _ => Err(XtaskError::Usage(
-            "commands: keygen | sign-charter <charter> --key <file> | seal-charter <charter> [--pubkey <file> --sig <file>] | hygiene <charter> | seed <blueprint.json> | gates [--only N,N] | freeze-vendor [--undo] | modelfile --from <base> | charter-version <charter> --to-version X.Y.Z --vault <db> | krypt-rmk [path] | polymorph probe|native <pkg> [cpu]|wasm <pkg> [triple]".into(),
+            "commands: keygen | sign-charter <charter> --key <file> | seal-charter <charter> [--pubkey <file> --sig <file>] | hygiene <charter> | seed <blueprint.json> | gates [--only N,N] | freeze-vendor [--undo] | modelfile --from <base> | charter-version <charter> --vault <db> [--to-version X.Y.Z] | krypt-rmk [path] | polymorph probe|native <pkg> [cpu]|wasm <pkg> [triple]".into(),
         )),
     }
 }

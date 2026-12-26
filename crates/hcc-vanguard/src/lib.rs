@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStatus {
-    /// v1.0.0 live job.
+    /// Live job in this release.
     Live,
     /// Named in the constitution; returns `Err(Unimplemented)`.
     Typed,
@@ -201,7 +201,11 @@ impl fmt::Display for VanguardError {
             Self::BadNamespace => f.write_str("bsmc_namespace must be dot-separated"),
             Self::BadTerrace(level) => write!(f, "terrace_level {level} is outside 1..=5"),
             Self::BadPayload(why) => write!(f, "bad payload: {why}"),
-            Self::Unimplemented { job } => write!(f, "{job} is TYPED: unimplemented in v1.0.0"),
+            Self::Unimplemented { job } => write!(
+                f,
+                "{job} is TYPED: unimplemented in v{}",
+                hcc_iedb_stele::VERSION_TAG
+            ),
             Self::Unwired { job, needs } => write!(
                 f,
                 "{job} is live in the spec but not wired yet: needs {needs}"
@@ -512,14 +516,17 @@ fn genesis_charter_version(ctx: &VanguardContext<'_>) -> Result<Value, VanguardE
 
 /// `genie.prompt.seal`: the sealed system prompt every dispatch injects. Re-verifies the
 /// royal seal over the running charter and checks that the committed
-/// `models/ziggurat-1.0.0.Modelfile` is exactly what `xtask modelfile` renders from it
+/// `models/ziggurat-<release>.Modelfile` (release from the charter's first line) is exactly what
+/// `xtask modelfile` renders from it
 /// (with the base on its own `FROM` line). A missing Modelfile is reported, not invented.
 fn genie_prompt_seal(ctx: &VanguardContext<'_>) -> Result<Value, VanguardError> {
     let root = ctx.workspace_root.ok_or(VanguardError::NoWorkspace)?;
     let charter = ctx.charter;
     hcc_seal::verify_royal_seal(ctx.royal, charter.digest())
         .map_err(|e| VanguardError::Stele(SteleError::Seal(e)))?;
-    let path = root.join(hcc_xtask::modelfile::MODELFILE_PATH);
+    let release = charter.version().unwrap_or(hcc_iedb_stele::VERSION_TAG);
+    let modelfile_path = hcc_xtask::modelfile::modelfile_path(release);
+    let path = root.join(&modelfile_path);
     let modelfile = match std::fs::read(&path) {
         Ok(bytes) => {
             let text = String::from_utf8(bytes)
@@ -539,7 +546,7 @@ fn genie_prompt_seal(ctx: &VanguardContext<'_>) -> Result<Value, VanguardError> 
             });
             let matches = matches!(&expected, Some(Ok(rendered)) if *rendered == text);
             json!({
-                "path": hcc_xtask::modelfile::MODELFILE_PATH,
+                "path": modelfile_path,
                 "present": true,
                 "from": base,
                 "blake3_hex": digest_hex(blake3::hash(text.as_bytes()).as_bytes()),
@@ -547,7 +554,7 @@ fn genie_prompt_seal(ctx: &VanguardContext<'_>) -> Result<Value, VanguardError> 
             })
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => json!({
-            "path": hcc_xtask::modelfile::MODELFILE_PATH,
+            "path": modelfile_path,
             "present": false,
         }),
         Err(err) => return Err(VanguardError::Io(err.to_string())),
@@ -556,7 +563,7 @@ fn genie_prompt_seal(ctx: &VanguardContext<'_>) -> Result<Value, VanguardError> 
         "charter_byte_len": charter.byte_len(),
         "royal_seal": "VERIFIED",
         "operator_pubkey_hex": digest_hex(&ctx.royal.operator_pubkey),
-        "model": hcc_xtask::modelfile::MODEL_NAME,
+        "model": hcc_xtask::modelfile::model_name(release),
         "modelfile": modelfile,
     }))
 }

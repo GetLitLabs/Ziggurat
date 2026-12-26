@@ -7,7 +7,7 @@ use hcc_xtask::{hygiene, keygen, read_hex_file, seal, sign_charter, XtaskError};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const CLEAN: &[u8] = b"line one\nline two\n";
+const CLEAN: &[u8] = b"ZIGGURAT v9.9.9 SYSTEM CHARTER\nline two\n";
 
 fn scratch(name: &str) -> Result<PathBuf, std::io::Error> {
     let dir = std::env::temp_dir().join(format!("hcc-xtask-{name}-{}", std::process::id()));
@@ -118,5 +118,29 @@ fn krypt_rmk_writes_32_fresh_bytes_and_never_overwrites() -> TestResult {
     hcc_xtask::krypt_rmk(&other)?;
     assert_ne!(std::fs::read(&other)?, first);
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn seal_bakes_the_release_named_on_the_charter_first_line() -> Result<(), XtaskError> {
+    let report = seal(CLEAN, None)?;
+    assert_eq!(report.version, "9.9.9");
+    assert_eq!(report.charter_path, "charters/ZIGGURAT_v9.9.9.txt");
+    assert!(report
+        .baked_release_rs
+        .contains("pub const BAKED_CHARTER_VERSION: &str = \"9.9.9\";\n"));
+    assert!(report
+        .baked_release_rs
+        .contains("pub const BAKED_CHARTER_PATH: &str = \"charters/ZIGGURAT_v9.9.9.txt\";\n"));
+    assert!(matches!(
+        seal(b"line one\nline two\n", None),
+        Err(XtaskError::Usage(_))
+    ));
+    let path = std::path::Path::new("charters/ZIGGURAT_v9.9.9.txt");
+    assert!(hcc_xtask::check_charter_file_name(path, "9.9.9").is_ok());
+    assert!(hcc_xtask::check_charter_file_name(path, "9.9.8").is_err());
+    assert!(
+        hcc_xtask::check_charter_file_name(std::path::Path::new("charter.txt"), "9.9.9").is_err()
+    );
     Ok(())
 }

@@ -51,7 +51,7 @@ const JOB_TEMPLATES = {
   "polymorph.workspace.init": {},
   "polymorph.emit.native": { package: "hcc-types", cpu: "native" },
   "polymorph.emit.wasm": { package: "hcc-types", triple: "wasm32-unknown-unknown" },
-  "genie.dispatch.local": { model: "ziggurat:1.0.0", operator_prompt: "" },
+  "genie.dispatch.local": { model: "", operator_prompt: "" },
   "baton.trace.record": { input: "", output: "" },
   "baton.state.replay": {},
   "lense.pillar.status": { module_id: "M09-RamGenie" },
@@ -60,7 +60,33 @@ const JOB_TEMPLATES = {
   "neural.retrieve.lesson": { model: "nomic-embed-text", query: "", k: 5 },
 };
 
-const state = { terrace: 3, module: "M09-RamGenie", sealed: false, dispatching: false, jobs: [], running: false };
+const state = { terrace: 3, module: "M09-RamGenie", sealed: false, dispatching: false, jobs: [], running: false, release: null };
+
+// Set by the Tauri shell before this page loads: the shell's own process id and the release it
+// was built for. Absent when the cockpit is opened from a plain browser.
+const SHELL = typeof window.__ZIGGURAT_SHELL__ === "object" && window.__ZIGGURAT_SHELL__ ? window.__ZIGGURAT_SHELL__ : null;
+
+// The release comes from the daemon, never from this file: title, header and the default model
+// name follow whatever charter the answering daemon was sealed for.
+function applyRelease(version) {
+  if (typeof version !== "string" || !version || version === state.release) return;
+  state.release = version;
+  $("ver").textContent = `v${version}`;
+  document.title = `Ziggurat v${version}`;
+  const model = $("model");
+  if (model.dataset.auto === "true") model.value = `ziggurat:${version}`;
+  JOB_TEMPLATES["genie.dispatch.local"].model = `ziggurat:${version}`;
+}
+
+// In the desktop app, the daemon on 7749 must be the one this shell started. A standalone
+// hcc-daemon (or yesterday's build) that already held the port would otherwise answer with its
+// own seal. Returns an error string, or "" when the daemon is ours or there is no shell.
+function foreignDaemon(health) {
+  if (!SHELL) return "";
+  if (!health) return "Desktop shell could not read /v1/ziggurat/health, so it cannot tell which daemon answers.";
+  if (health.process_id === SHELL.process_id && health.ziggurat_version === SHELL.release) return "";
+  return `This window's shell is pid ${SHELL.process_id} (v${SHELL.release}), but 127.0.0.1:7749 is answered by pid ${health.process_id} (v${health.ziggurat_version}) at ${health.process_exe || "an unknown path"}. Stop that process and restart the app. Dispatch and jobs stay blocked.`;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -300,8 +326,15 @@ async function poll() {
       return;
     }
     showError("status-error", body.seal_error ? `seal_error: ${body.seal_error}` : "");
-    state.sealed = body.status === "ROYAL_SEAL_LOCKED" && body.charter_sealed === true;
-    setSealBadge(state.sealed ? "sealed" : "unsealed", body.status);
+    applyRelease(body.ziggurat_version);
+    const health = await fetchJson(`${ACCORDION}/v1/ziggurat/health`, {}, STATUS_TIMEOUT_MS)
+      .then((r) => (r.ok ? r.body : null))
+      .catch(() => null);
+    if (seq !== pollSeq) return;
+    const foreign = foreignDaemon(health);
+    showError("shell-error", foreign);
+    state.sealed = !foreign && body.status === "ROYAL_SEAL_LOCKED" && body.charter_sealed === true;
+    setSealBadge(foreign ? "unsealed" : state.sealed ? "sealed" : "unsealed", foreign ? "FOREIGN DAEMON" : body.status);
     setDot("dot-runner", body.runner_up === true);
     setDot("dot-stele", body.stele_genesis === true);
     fillList($("telemetry"), [
@@ -314,6 +347,8 @@ async function poll() {
       ["stele_genesis", body.stele_genesis],
       ["runner_up", body.runner_up],
       ["loopback_peer", body.loopback_peer],
+      ["daemon_pid", health ? health.process_id : null],
+      ["daemon_exe", health ? health.process_exe : null],
     ]);
   } catch (err) {
     if (seq !== pollSeq) return;
@@ -383,6 +418,7 @@ function init() {
   $("dispatch-form").addEventListener("submit", dispatch);
   $("job-form").addEventListener("submit", runJob);
   $("job-name").addEventListener("change", applyJobTemplate);
+  $("model").addEventListener("input", () => { $("model").dataset.auto = "false"; });
   render();
   updateDispatchGate();
   updateJobGate();

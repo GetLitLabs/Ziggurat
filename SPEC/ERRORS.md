@@ -79,7 +79,7 @@ The HTTP status follows the error (`hcc_daemon::vanguard_wire::job_status`):
 | 404 | `key_id` not in the keyring |
 | 409 | key already shredded, duplicate lesson body, seed crate already exists |
 | 422 | the healer refused the module (fuel, memory, imports, trap) or seed refused the blueprint |
-| 501 | the job is TYPED (`<job> is TYPED: unimplemented in v1.0.0`) |
+| 501 | the job is TYPED (`<job> is TYPED: unimplemented in v<release>`, the running release) |
 | 502 | the runner on 127.0.0.1:11434 did not embed (unreachable, timeout, non-2xx, wrong vector count) |
 | 503 | the job needs the workspace, the vault file or the Krypt RMK and the daemon has none |
 | 500 | stele, keyring, lesson store or file read failed |

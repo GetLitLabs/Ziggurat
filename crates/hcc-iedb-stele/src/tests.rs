@@ -242,7 +242,7 @@ fn genesis_for_the_frozen_charter() -> TestResult {
     assert_eq!(
         text,
         format!(
-            "HCC-GENESIS-v1\nziggurat_version=1.0.0\ncharter_byte_len={}\ncharter_blake3_hex={}\n",
+            "HCC-GENESIS-v1\nziggurat_version={VERSION_TAG}\ncharter_byte_len={}\ncharter_blake3_hex={}\n",
             bytes.len(),
             digest_hex(&charter_digest(&bytes))
         )
@@ -296,7 +296,7 @@ fn charter_version_moves_the_vault_forward() -> TestResult {
         stele.record_charter_version(&b, &royal_b, "1.0.1"),
         Err(SteleError::GenesisMismatch)
     ));
-    stele.ensure_genesis(&a, &royal_a)?;
+    stele.genesis_at("1.0.0", &a, &royal_a)?;
     stele.append(
         "scribe.stele.append",
         b"work under A",
@@ -361,7 +361,7 @@ fn charter_version_needs_the_genesis_operator() -> TestResult {
     let (a, royal_a) = sealed(CHARTER_A, b"operator")?;
     let (b, royal_b) = sealed(CHARTER_B, b"someone else")?;
     let mut stele = Stele::open_in_memory()?;
-    stele.ensure_genesis(&a, &royal_a)?;
+    stele.genesis_at("1.0.0", &a, &royal_a)?;
     assert!(matches!(
         stele.record_charter_version(&b, &royal_b, "1.0.1"),
         Err(SteleError::Seal(SealError::BadPublicKey))
@@ -415,7 +415,7 @@ fn unsigned_charter_version_row_breaks_the_lineage() -> TestResult {
     let (a, royal_a) = sealed(CHARTER_A, b"operator")?;
     let (b, _) = sealed(CHARTER_B, b"operator")?;
     let mut stele = Stele::open_in_memory()?;
-    let genesis = stele.ensure_genesis(&a, &royal_a)?.row().clone();
+    let genesis = stele.genesis_at("1.0.0", &a, &royal_a)?.row().clone();
     let from = stele.lineage()?.remove(0);
     let payload = charter_version_payload(&from, "1.0.1", b.byte_len(), b.digest());
     let digest = stele_digest(&genesis.blake3_digest, &payload);
@@ -483,5 +483,49 @@ fn genesis_is_bound_to_the_operator_key() -> TestResult {
         unsigned.ensure_genesis(&a, &ra),
         Err(SteleError::OperatorMismatch)
     ));
+    Ok(())
+}
+
+/// A vault opened by an earlier release still boots under a later build: its genesis keeps the
+/// release it was written under, and the build moves it forward with a charter-version row.
+#[test]
+fn vault_from_an_earlier_release_keeps_its_genesis_version() -> TestResult {
+    let (a, royal_a) = sealed(CHARTER_A, b"operator")?;
+    let (b, royal_b) = sealed(CHARTER_B, b"operator")?;
+    let mut stele = Stele::open_in_memory()?;
+    stele.genesis_at("0.9.0", &a, &royal_a)?;
+    assert!(stele.genesis_matches(a.byte_len(), a.digest())?);
+    assert!(matches!(
+        stele.ensure_genesis(&a, &royal_a)?,
+        Genesis::Present(_)
+    ));
+    stele.record_charter_version(&b, &royal_b, "0.9.1")?;
+    let versions: Vec<String> = stele.lineage()?.into_iter().map(|e| e.version).collect();
+    assert_eq!(versions, ["0.9.0", "0.9.1"]);
+    assert!(matches!(
+        stele.ensure_genesis(&b, &royal_b)?,
+        Genesis::Present(_)
+    ));
+    assert!(matches!(
+        stele.ensure_genesis(&a, &royal_a),
+        Err(SteleError::GenesisMismatch)
+    ));
+    Ok(())
+}
+
+/// The version recorded for a charter that names its release must be that release.
+#[test]
+fn charter_version_must_match_the_charter_header() -> TestResult {
+    let (a, royal_a) = sealed(b"ZIGGURAT v1.0.0 SYSTEM CHARTER\nA\n", b"operator")?;
+    let (b, royal_b) = sealed(b"ZIGGURAT v1.0.1 SYSTEM CHARTER\nB\n", b"operator")?;
+    let mut stele = Stele::open_in_memory()?;
+    stele.genesis_at("1.0.0", &a, &royal_a)?;
+    assert!(matches!(
+        stele.record_charter_version(&b, &royal_b, "1.0.2"),
+        Err(SteleError::BadCharterVersion { .. })
+    ));
+    assert_eq!(stele.len()?, 1);
+    stele.record_charter_version(&b, &royal_b, "1.0.1")?;
+    assert_eq!(stele.lineage()?.len(), 2);
     Ok(())
 }

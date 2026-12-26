@@ -85,14 +85,16 @@ async fn sealed_charter_reports_computed_digest() -> TestResult {
         "seal_error must be omitted when sealed"
     );
     assert_eq!(body["loopback_peer"], "127.0.0.1:40000");
-    assert_eq!(body["ziggurat_version"], "1.0.0");
+    assert_eq!(body["ziggurat_version"], hcc_seal::BAKED_CHARTER_VERSION);
     assert_eq!(body["runner_up"], false);
     Ok(())
 }
 
 #[tokio::test]
 async fn real_charter_matches_baked_seal() -> TestResult {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../charters/ZIGGURAT_v1.0.0.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(hcc_daemon::DEFAULT_CHARTER_PATH);
     let bytes = std::fs::read(&path)?;
     let charter = CharterStatus::boot(&path, BAKED_SEAL.as_ref());
     let (code, body) = get(charter, dead_port().await?, loopback_peer(), "M09-RamGenie").await?;

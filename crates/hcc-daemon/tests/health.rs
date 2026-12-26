@@ -123,7 +123,9 @@ async fn fresh_sealed_vault_reports_genesis_head_and_no_traces() -> TestResult {
     let state = Arc::new(sealed_state(&db, dead_port().await?));
     let (code, body) = health(&state, loopback()).await?;
     assert_eq!(code, StatusCode::OK, "{body}");
-    assert_eq!(body["ziggurat_version"], "1.0.0");
+    assert_eq!(body["ziggurat_version"], hcc_seal::BAKED_CHARTER_VERSION);
+    assert_eq!(body["process_id"], std::process::id());
+    assert!(body["process_exe"].is_string() || body["process_exe"].is_null());
     assert_eq!(body["charter_sealed"], true);
     assert_eq!(body["stele_genesis"], true);
     assert_eq!(body["ledgers_open"], true);

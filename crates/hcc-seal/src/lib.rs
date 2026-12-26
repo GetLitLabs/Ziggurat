@@ -16,6 +16,7 @@
 extern crate alloc;
 
 mod baked;
+mod baked_release;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -25,6 +26,40 @@ use core::marker::PhantomData;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 pub use baked::BAKED_SEAL;
+pub use baked_release::{BAKED_CHARTER_PATH, BAKED_CHARTER_VERSION};
+
+/// First line of every charter: `ZIGGURAT v<MAJOR.MINOR.PATCH> SYSTEM CHARTER`. The version
+/// is part of the signed bytes, so the release a build boots is bound to its seal.
+pub const CHARTER_HEADER_PREFIX: &str = "ZIGGURAT v";
+pub const CHARTER_HEADER_SUFFIX: &str = " SYSTEM CHARTER";
+
+/// `MAJOR.MINOR.PATCH`, each part 1..=5 ASCII digits.
+pub fn is_release_version(version: &str) -> bool {
+    let mut parts = 0;
+    for part in version.split('.') {
+        parts += 1;
+        if part.is_empty() || part.len() > 5 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    parts == 3
+}
+
+/// The release version named on the charter's first line, or `None` when the header is
+/// missing or malformed.
+pub fn charter_version(bytes: &[u8]) -> Option<&str> {
+    let line_end = bytes.iter().position(|&b| b == b'\n')?;
+    let line = core::str::from_utf8(bytes.get(..line_end)?).ok()?;
+    let version = line
+        .strip_prefix(CHARTER_HEADER_PREFIX)?
+        .strip_suffix(CHARTER_HEADER_SUFFIX)?;
+    is_release_version(version).then_some(version)
+}
+
+/// `ZIGGURAT_v<version>.txt`: the only file name a charter for `version` may have.
+pub fn charter_file_name(version: &str) -> String {
+    alloc::format!("ZIGGURAT_v{version}.txt")
+}
 
 /// Frozen stele/charter domain separator (14 bytes, spelling frozen).
 pub const STELE_DOMAIN: &[u8; 14] = b"HCC-STELLE-v2\x00";
@@ -109,6 +144,11 @@ impl<S: CharterState> SystemCharter<S> {
 
     pub fn digest_hex(&self) -> String {
         digest_hex(&self.digest)
+    }
+
+    /// The release version on the charter's first line (see [`charter_version`]).
+    pub fn version(&self) -> Option<&str> {
+        charter_version(self.body.as_ref())
     }
 }
 
